@@ -1,5 +1,7 @@
 package com.portfolio.rag.dto;
 
+import com.portfolio.rag.provider.ChatModelProvider.ModelInfo;
+
 import java.util.List;
 
 public final class RagDtos {
@@ -7,6 +9,7 @@ public final class RagDtos {
     private RagDtos() {}
 
     public record IngestResponse(
+            String documentId,
             String fileName,
             int extractedCharacters,
             int chunkCount,
@@ -14,7 +17,15 @@ public final class RagDtos {
             String message
     ) {}
 
-    public record QueryRequest(String question) {}
+    public record ChatSelection(String provider, String model) {}
+
+    public record QueryRequest(String question, ChatSelection chat) {}
+
+    public record ProviderInfo(String id, String label, boolean requiresApiKey) {}
+
+    public record ProviderListResponse(List<ProviderInfo> providers) {}
+
+    public record ModelListResponse(List<ModelInfo> models) {}
 
     public record SourceChunk(
             int rank,
@@ -27,13 +38,16 @@ public final class RagDtos {
             String question,
             String answer,
             List<SourceChunk> retrievedChunks,
-            long durationMs
+            long durationMs,
+            String chatProvider,
+            String chatModel
     ) {}
 
+    public record DocumentInfo(String id, String fileName, int chunkCount) {}
+
     public record StatusResponse(
-            List<String> indexedDocuments,
+            List<DocumentInfo> indexedDocuments,
             int totalChunks,
-            String chatModel,
             String embeddingModel,
             String ingestProgress
     ) {}

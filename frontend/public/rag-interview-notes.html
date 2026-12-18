@@ -257,9 +257,11 @@
     <p>A quick-recall reference &amp; interview preparation guide for your <strong>Spring Boot + LangChain4j + Ollama</strong> RAG project.</p>
     <div class="badges">
       <span class="badge">Java 21</span>
-      <span class="badge">Spring Boot 3.4.1</span>
-      <span class="badge">LangChain4j 0.36.2</span>
-      <span class="badge">Ollama (llama3.2 + nomic-embed-text)</span>
+      <span class="badge">Spring Boot 3.5.16</span>
+      <span class="badge">LangChain4j 1.25.0</span>
+      <span class="badge">Chat: Ollama or Claude</span>
+      <span class="badge">Embeddings: all-MiniLM-L6-v2 (in-process)</span>
+      <span class="badge">React + TypeScript</span>
       <span class="badge">Apache PDFBox</span>
     </div>
   </div>
@@ -438,7 +440,7 @@
 
         <rect x="371" y="45" width="165" height="62" rx="8" fill="#1e293b" stroke="#34d399"/>
         <text x="453" y="72" text-anchor="middle" fill="#f1f5f9" font-size="12" font-weight="600">3. Batch Embeddings</text>
-        <text x="453" y="90" text-anchor="middle" fill="#94a3b8" font-size="10">nomic-embed-text (25/batch)</text>
+        <text x="453" y="90" text-anchor="middle" fill="#94a3b8" font-size="10">all-MiniLM-L6-v2 (25/batch)</text>
 
         <line x1="536" y1="76" x2="585" y2="76" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow)"/>
 
@@ -451,7 +453,7 @@
         <!-- Phase 2 Boxes -->
         <rect x="15" y="218" width="145" height="64" rx="8" fill="#1e293b" stroke="#38bdf8"/>
         <text x="87" y="246" text-anchor="middle" fill="#f1f5f9" font-size="12" font-weight="600">4a. User Question</text>
-        <text x="87" y="264" text-anchor="middle" fill="#94a3b8" font-size="10">Embed via nomic-embed</text>
+        <text x="87" y="264" text-anchor="middle" fill="#94a3b8" font-size="10">Embed via MiniLM</text>
 
         <line x1="160" y1="250" x2="195" y2="250" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow)"/>
 
@@ -472,7 +474,7 @@
 
         <rect x="643" y="218" width="215" height="64" rx="8" fill="#1e293b" stroke="#818cf8"/>
         <text x="750" y="246" text-anchor="middle" fill="#f1f5f9" font-size="12" font-weight="600">5b. Local LLM (Ollama)</text>
-        <text x="750" y="264" text-anchor="middle" fill="#94a3b8" font-size="10">llama3.2 &rarr; Answer + Sources</text>
+        <text x="750" y="264" text-anchor="middle" fill="#94a3b8" font-size="10">chosen LLM &rarr; Answer + Sources</text>
       </svg>
     </div>
   </section>
@@ -495,17 +497,17 @@
         <tr>
           <td><code>RagConfig.java</code></td>
           <td>Creates Spring Beans for AI models &amp; vector store from <code>application.yml</code>.</td>
-          <td><code>embeddingModel()</code> (<code>OllamaEmbeddingModel</code>), <code>chatLanguageModel()</code> (<code>OllamaChatModel</code>), <code>embeddingStore()</code> (<code>InMemoryEmbeddingStore</code>)</td>
+          <td><code>embeddingModel()</code> (in-process ONNX all-MiniLM-L6-v2), <code>embeddingStore()</code> (<code>InMemoryEmbeddingStore</code>). Chat models are no longer beans: they are built per request.</td>
         </tr>
         <tr>
           <td><code>RagService.java</code></td>
           <td>Core 5-step RAG business logic.</td>
-          <td><code>ingestPdf(file)</code>, <code>askQuestion(question)</code>, <code>getStatus()</code>, <code>clearAll()</code></td>
+          <td><code>ingestPdf(file)</code>, <code>askQuestion(question, chat, apiKey)</code>, <code>getStatus()</code>, <code>deleteDocument(id)</code>, <code>clearAll()</code></td>
         </tr>
         <tr>
           <td><code>RagController.java</code></td>
           <td>Exposes REST endpoints for the UI / Postman.</td>
-          <td><code>POST /api/rag/ingest</code>, <code>POST /api/rag/query</code>, <code>GET /api/rag/status</code>, <code>DELETE /api/rag/clear</code></td>
+          <td><code>POST /api/rag/ingest</code>, <code>POST /api/rag/query</code>, <code>GET /api/rag/status</code>, <code>DELETE /api/rag/documents/{id}</code>, <code>DELETE /api/rag/clear</code></td>
         </tr>
         <tr>
           <td><code>RagDtos.java</code></td>
@@ -513,9 +515,24 @@
           <td><code>IngestResponse</code>, <code>QueryRequest</code>, <code>SourceChunk</code>, <code>QueryResponse</code>, <code>StatusResponse</code></td>
         </tr>
         <tr>
-          <td><code>index.html</code></td>
-          <td>Interactive portfolio UI served on <code>localhost:8080</code>.</td>
-          <td><code>uploadPdf()</code> (with live progress polling), <code>askQuestion()</code>, <code>clearStore()</code></td>
+          <td><code>provider/</code> (<code>ChatModelProvider</code>, <code>OllamaProvider</code>, <code>AnthropicProvider</code>, <code>ChatModelRegistry</code>)</td>
+          <td>One class per chat provider behind a common interface, plus a registry that builds and caches chat models per (provider, model, key).</td>
+          <td>The cache key uses a hash of the API key, never the key itself. Adding OpenAI means adding one class.</td>
+        </tr>
+        <tr>
+          <td><code>ProviderController.java</code></td>
+          <td>Lists providers and their models for the UI dropdowns.</td>
+          <td><code>GET /api/providers</code>, <code>GET /api/providers/{id}/models</code></td>
+        </tr>
+        <tr>
+          <td><code>ApiExceptionHandler.java</code></td>
+          <td>Maps every failure to <code>{"error": "..."}</code> with the right status.</td>
+          <td>400 bad input, 401 bad or missing key, 404 unknown provider, 503 provider unreachable</td>
+        </tr>
+        <tr>
+          <td><code>frontend/</code> (React + TypeScript + Tailwind)</td>
+          <td>The UI. Built by Maven at package time and served from the jar on <code>localhost:8080</code>.</td>
+          <td><code>src/api.ts</code> is the only module that calls the backend. The API key lives in React state only.</td>
         </tr>
       </tbody>
     </table>
@@ -527,7 +544,7 @@
     <div class="grid-2">
       <div class="card">
         <h3>1. Batched Embeddings (Timeout Prevention)</h3>
-        <p>Sending 500+ chunks from a large PDF in one HTTP call to Ollama caused an OkHttp timeout. <code>RagService.ingestPdf()</code> splits chunks into batches of <strong>25</strong> (<code>chunks.subList(i, end)</code>), making large PDFs reliable.</p>
+        <p>Sending 500+ chunks from a large PDF in one HTTP call to Ollama caused an HTTP timeout. <code>RagService.ingestPdf()</code> splits chunks into batches of <strong>25</strong> (<code>chunks.subList(i, end)</code>), making large PDFs reliable.</p>
       </div>
       <div class="card">
         <h3>2. Live Progress Tracking</h3>
@@ -535,11 +552,27 @@
       </div>
       <div class="card">
         <h3>3. Interface-Based Decoupling</h3>
-        <p><code>RagService</code> depends only on LangChain4j interfaces (<code>EmbeddingModel</code>, <code>EmbeddingStore&lt;TextSegment&gt;</code>, <code>ChatLanguageModel</code>)—never concrete Ollama classes. Swapping to OpenAI or pgvector requires zero changes to <code>RagService</code>.</p>
+        <p><code>RagService</code> depends only on LangChain4j interfaces (<code>EmbeddingModel</code>, <code>EmbeddingStore&lt;TextSegment&gt;</code>, <code>ChatModel</code>)—never concrete Ollama classes. Swapping to OpenAI or pgvector requires zero changes to <code>RagService</code>.</p>
       </div>
       <div class="card">
         <h3>4. Grounded Prompt + Source Citations</h3>
         <p>The prompt explicitly instructs the LLM: <em>"Answer strictly based on the provided document context... Do not invent facts."</em> And the API returns <code>SourceChunk</code> with rank, similarity score, and exact text for transparency.</p>
+      </div>
+      <div class="card">
+        <h3>5. Idempotent Ingestion</h3>
+        <p>Each document is identified by the SHA-256 of its bytes, so uploading the same file twice adds nothing. Without this, duplicate chunks fill the top-K slots with the same text. <em>Limit:</em> a re-saved PDF has different bytes and counts as new.</p>
+      </div>
+      <div class="card">
+        <h3>6. Rollback and Per-Document Delete</h3>
+        <p>Every chunk carries a <code>document_id</code> in its metadata. If embedding fails halfway, those chunks are removed with a metadata filter, and <code>DELETE /api/rag/documents/{id}</code> uses the same filter. <em>Tradeoff:</em> ingest, delete and clear are <code>synchronized</code>, so they wait for a running ingest.</p>
+      </div>
+      <div class="card">
+        <h3>7. Clear Error Responses</h3>
+        <p><code>ApiExceptionHandler</code> returns 400 for bad input (such as a corrupt PDF) and 503 when the model server is down, always as <code>{"error": "..."}</code>.</p>
+      </div>
+      <div class="card">
+        <h3>8. What <code>min-score</code> Really Means</h3>
+        <p>The in-memory store reports <code>(cosine + 1) / 2</code>, not raw cosine. So <code>min-score: 0.5</code> means cosine &ge; 0 and filters out very little. <em>Interview point:</em> a threshold has to be tuned against evaluation data for each embedding model.</p>
       </div>
     </div>
   </section>
@@ -559,18 +592,18 @@ spring:
 rag:
   ollama:
     base-url: http://localhost:11434  # Default Ollama local server address
-    chat-model: llama3.2              # Local LLM used to generate final answers
-    embedding-model: nomic-embed-text # Local model dedicated to turning text into vectors
     temperature: 0.2                  # Low temperature = factual, focused answers (less creative)
+  # The chat model and provider are chosen per request from the UI.
+  # The embedding model (all-MiniLM-L6-v2) is fixed in code so the index always matches it.
   chunking:
     max-segment-size: 1000            # Max characters per chunk
     max-overlap-size: 100             # Overlapping characters between consecutive chunks
   retrieval:
     max-results: 3                    # Top-K chunks to retrieve (3 best matches)
-    min-score: 0.5                    # Minimum cosine similarity (0.0 to 1.0) to accept a chunk</code></pre>
+    min-score: 0.5                    # Minimum relevance (0.0 to 1.0) to accept a chunk. Note: the store reports (cosine + 1) / 2, so 0.5 is cosine 0</code></pre>
 
     <div class="callout tip">
-      <strong>Tuning Tip:</strong> If the app says <em>"could not find any relevant context"</em> too often, lower <code>min-score</code> from <code>0.5</code> to <code>0.35</code> or increase <code>max-results</code> to <code>5</code>.
+      <strong>Tuning Tip:</strong> Do not guess <code>min-score</code>. Scores depend on the embedding model, and 0.5 already means cosine 0. Measure hit rate on a set of known questions, then pick the value (an evaluation step is planned for this project). Increasing <code>max-results</code> is the safer first change.
     </div>
   </section>
 
@@ -581,7 +614,9 @@ rag:
     <ul>
       <li><code>spring-boot-starter-web</code> — Embedded Tomcat, REST controllers, multipart file upload, JSON, static HTML.</li>
       <li><code>dev.langchain4j:langchain4j</code> — Core RAG abstractions (<code>Document</code>, <code>DocumentSplitters</code>, <code>InMemoryEmbeddingStore</code>, <code>EmbeddingSearchRequest</code>).</li>
-      <li><code>dev.langchain4j:langchain4j-ollama</code> — HTTP client connecting to Ollama for chat + embeddings.</li>
+      <li><code>dev.langchain4j:langchain4j-ollama</code> — HTTP client for local chat models in Ollama.</li>
+      <li><code>dev.langchain4j:langchain4j-anthropic</code> — Claude chat models.</li>
+      <li><code>dev.langchain4j:langchain4j-embeddings-all-minilm-l6-v2</code> — the embedding model, running inside the JVM (ONNX).</li>
       <li><code>dev.langchain4j:langchain4j-document-parser-apache-pdfbox</code> — Extracts text from PDFs.</li>
     </ul>
 
@@ -608,8 +643,8 @@ rag:
         </tr>
         <tr>
           <td><strong>Embeddings</strong></td>
-          <td>Ollama (<code>nomic-embed-text</code>)</td>
-          <td>In-JVM ONNX (<code>langchain4j-embeddings-all-minilm-l6-v2</code>) or Cloud (OpenAI / Gemini)</td>
+          <td>In-JVM ONNX (<code>all-MiniLM-L6-v2</code>)</td>
+          <td>Ollama (<code>nomic-embed-text</code>, <code>bge-m3</code>) or cloud (OpenAI / Gemini) for better quality</td>
         </tr>
       </tbody>
     </table>
@@ -623,7 +658,7 @@ rag:
       <div class="card">
         <h3>A. Chat / Generation Models (Answer the Question)</h3>
         <ul>
-          <li><code>llama3.2</code> (3B, ~2 GB) — Fast, great default for 8–16 GB laptops (currently used).</li>
+          <li><code>llama3.2</code> (3B, ~2 GB) — Fast, great default for 8–16 GB laptops.</li>
           <li><code>qwen2.5</code> / <code>qwen3.5:4b</code> — Very strong reasoning &amp; instruction following.</li>
           <li><code>mistral</code> (7B, ~4.1 GB) — Strong quality if you have 16+ GB RAM.</li>
           <li><code>gemma2</code> / <code>gemma3</code> — Google's open-weights models.</li>
@@ -632,10 +667,10 @@ rag:
       <div class="card">
         <h3>B. Embedding Models (Convert PDF &amp; Question to Vectors)</h3>
         <ul>
-          <li><code>nomic-embed-text</code> (~274 MB) — Fast, 768-dim, long context (8192 tokens). <strong>Currently used.</strong></li>
+          <li><code>nomic-embed-text</code> (~274 MB) — Fast, 768-dim, long context (8192 tokens). A natural upgrade from MiniLM.</li>
           <li><code>mxbai-embed-large</code> (~670 MB) — Higher accuracy for English, slightly slower.</li>
           <li><code>bge-m3</code> (~1.2 GB) — Best if your PDFs have <strong>multiple languages</strong>.</li>
-          <li><em>In-JVM:</em> <code>AllMiniLmL6V2EmbeddingModel</code> (runs inside Java without Ollama).</li>
+          <li><em>In-JVM:</em> <code>AllMiniLmL6V2EmbeddingModel</code> (runs inside Java without Ollama). <strong>Currently used</strong>: 384 dimensions, English-focused, about 0.5 s to embed a page, and it works even when you only use Claude.</li>
           <li><em>Cloud:</em> OpenAI <code>text-embedding-3-small</code>, Google <code>text-embedding-004</code>.</li>
         </ul>
       </div>
@@ -661,7 +696,7 @@ rag:
       </li>
       <li>Update <code>RagConfig.java</code> beans (read key from environment variable—never hardcode API keys!):
         <pre><code>@Bean
-public ChatLanguageModel chatLanguageModel() {
+public ChatModel chatModel() {
     return OpenAiChatModel.builder()
             .apiKey(System.getenv("OPENAI_API_KEY"))
             .modelName("gpt-4o-mini")
@@ -682,18 +717,18 @@ public EmbeddingModel embeddingModel() {
     </ol>
 
     <h3>Option B: Connect to Claude (Anthropic)</h3>
-    <p><em>Note:</em> Anthropic provides a Chat model, <strong>not</strong> an embedding model—so you pair <code>AnthropicChatModel</code> with Ollama (<code>nomic-embed-text</code>) or ONNX (<code>AllMiniLmL6V2</code>) for embeddings!</p>
+    <p><em>Already built in.</em> Anthropic provides a chat model, <strong>not</strong> an embedding model. That is why the app uses a separate, fixed in-process embedding model and lets you choose only the chat model. In the UI you pick the provider, type your API key (kept in browser memory only, sent in the <code>X-Provider-Api-Key</code> header, never stored or logged by the server), load the model list, and ask. The snippet below shows the plain LangChain4j builder for reference.</p>
     <pre><code>&lt;dependency&gt;
     &lt;groupId&gt;dev.langchain4j&lt;/groupId&gt;
     &lt;artifactId&gt;langchain4j-anthropic&lt;/artifactId&gt;
     &lt;version&gt;${langchain4j.version}&lt;/version&gt;
 &lt;/dependency&gt;</code></pre>
     <pre><code>@Bean
-public ChatLanguageModel chatLanguageModel() {
+public ChatModel chatModel() {
     return AnthropicChatModel.builder()
             .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-            .modelName("claude-3-5-sonnet-latest")
-            .temperature(0.2)
+            .modelName("claude-sonnet-5-5")  // check the provider's current model list
+            .maxTokens(1024)
             .build();
 }</code></pre>
   </section>
@@ -758,9 +793,30 @@ public ChatLanguageModel chatLanguageModel() {
     </details>
 
     <details class="qa">
-      <summary>Q7: Why do you need two different models (nomic-embed-text and llama3.2)?</summary>
+      <summary>Q7: Why do you need two different models (the embedding model and the chat model)?</summary>
       <div class="ans">
-        <code>nomic-embed-text</code> is an <strong>encoder/embedding model</strong> specialized in converting text into semantic vectors for fast similarity search. <code>llama3.2</code> is a <strong>generative chat model</strong> specialized in reading context and writing human-readable answers.
+        The embedding model (here all-MiniLM-L6-v2) is an <strong>encoder/embedding model</strong> specialized in converting text into semantic vectors for fast similarity search. The chat model (for example llama3.2 or Claude) is a <strong>generative chat model</strong> specialized in reading context and writing human-readable answers.
+      </div>
+    </details>
+
+    <details class="qa">
+      <summary>Q8: Why can the user pick the chat model per request, but the embedding model is fixed?</summary>
+      <div class="ans">
+        Chat models are stateless: each request just sends a prompt, so any model can answer any question. Embeddings are different. Every chunk in the index was turned into a vector by one specific model, and a query vector is only comparable to vectors from the <strong>same</strong> model (different dimensions and different vector spaces). Switching embedding model means re-embedding every document. So the app fixes one embedding model (all-MiniLM-L6-v2, in-process) and keeps the index valid. It also means Claude, which has no embedding API, works without a second provider.
+      </div>
+    </details>
+
+    <details class="qa">
+      <summary>Q9: How would you add another LLM provider such as OpenAI?</summary>
+      <div class="ans">
+        Implement the <code>ChatModelProvider</code> interface in one new class (provider id, label, whether it needs a key, how to list models, how to build a <code>ChatModel</code>) and register it as a Spring bean. The registry, the controllers, the API contract and the UI dropdown pick it up without changes. This is the strategy pattern behind LangChain4j's own <code>ChatModel</code> abstraction.
+      </div>
+    </details>
+
+    <details class="qa">
+      <summary>Q10: Is it safe to let users type an API key into the browser?</summary>
+      <div class="ans">
+        It is a tradeoff. The key passes through page JavaScript, so a cross-site scripting bug would expose it. Mitigations used here: the key lives only in React state (not localStorage, cookies or URLs), it is sent only in the <code>X-Provider-Api-Key</code> header over the connection to the backend, the backend never stores or logs it (tests assert it is absent from responses and logs), and the model cache is keyed by a hash of the key. All text from the server is rendered as plain text, which closes the usual XSS route. Without HTTPS the key would travel in clear text, so a deployed version must use HTTPS. The safer alternative is keeping keys in server environment variables, at the cost of being less flexible for a demo.
       </div>
     </details>
   </section>

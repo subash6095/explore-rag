@@ -133,3 +133,8 @@ test-output/
 
 # Custom project-specific
 *.properties.local
+
+# Frontend
+frontend/node
+frontend/node_modules
+frontend/dist

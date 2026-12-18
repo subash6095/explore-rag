@@ -1,5 +1,6 @@
 package com.portfolio.rag.service;
 
+import com.portfolio.rag.dto.RagDtos.DocumentInfo;
 import com.portfolio.rag.dto.RagDtos.IngestResponse;
 import com.portfolio.rag.dto.RagDtos.QueryResponse;
 import com.portfolio.rag.dto.RagDtos.SourceChunk;
@@ -11,22 +12,29 @@ import dev.langchain4j.data.document.parser.apache.pdfbox.ApachePdfBoxDocumentPa
 import dev.langchain4j.data.document.splitter.DocumentSplitters;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
-import dev.langchain4j.model.chat.ChatLanguageModel;
+import com.portfolio.rag.dto.RagDtos.ChatSelection;
+import com.portfolio.rag.provider.ChatModelRegistry;
+import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.store.embedding.EmbeddingMatch;
 import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
 import dev.langchain4j.store.embedding.EmbeddingStore;
+import static dev.langchain4j.store.embedding.filter.MetadataFilterBuilder.metadataKey;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 /**
@@ -41,46 +49,42 @@ import java.util.stream.Collectors;
 public class RagService {
 
     private final EmbeddingModel embeddingModel;
-    private final ChatLanguageModel chatLanguageModel;
+    private final ChatModelRegistry chatModels;
     private final EmbeddingStore<TextSegment> embeddingStore;
 
     private final int maxSegmentSize;
     private final int maxOverlapSize;
     private final int maxResults;
     private final double minScore;
-    private final String chatModelName;
-    private final String embeddingModelName;
+    /** The embedding model is fixed (in-process ONNX), so there is nothing to re-index. */
+    public static final String EMBEDDING_MODEL_NAME = "all-minilm-l6-v2";
 
-    private final List<String> indexedDocuments = new CopyOnWriteArrayList<>();
-    private final AtomicInteger totalChunks = new AtomicInteger(0);
+    /** Keyed by SHA-256 of the file bytes, so the same PDF is never indexed twice. */
+    private final Map<String, DocumentInfo> documents = new ConcurrentHashMap<>();
     private volatile String ingestProgress = "";
 
     public RagService(
             EmbeddingModel embeddingModel,
-            ChatLanguageModel chatLanguageModel,
+            ChatModelRegistry chatModels,
             EmbeddingStore<TextSegment> embeddingStore,
-            @Value("${rag.chunking.max-segment-size:500}") int maxSegmentSize,
-            @Value("${rag.chunking.max-overlap-size:50}") int maxOverlapSize,
+            @Value("${rag.chunking.max-segment-size:1000}") int maxSegmentSize,
+            @Value("${rag.chunking.max-overlap-size:100}") int maxOverlapSize,
             @Value("${rag.retrieval.max-results:3}") int maxResults,
-            @Value("${rag.retrieval.min-score:0.5}") double minScore,
-            @Value("${rag.ollama.chat-model}") String chatModelName,
-            @Value("${rag.ollama.embedding-model}") String embeddingModelName
+            @Value("${rag.retrieval.min-score:0.5}") double minScore
     ) {
         this.embeddingModel = embeddingModel;
-        this.chatLanguageModel = chatLanguageModel;
+        this.chatModels = chatModels;
         this.embeddingStore = embeddingStore;
         this.maxSegmentSize = maxSegmentSize;
         this.maxOverlapSize = maxOverlapSize;
         this.maxResults = maxResults;
         this.minScore = minScore;
-        this.chatModelName = chatModelName;
-        this.embeddingModelName = embeddingModelName;
     }
 
     /**
      * Ingestion Pipeline: PDF -> Text -> Chunks -> Embeddings -> Vector Store
      */
-    public IngestResponse ingestPdf(MultipartFile file) throws IOException {
+    public synchronized IngestResponse ingestPdf(MultipartFile file) throws IOException {
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("Uploaded PDF file is empty.");
         }
@@ -88,13 +92,25 @@ public class RagService {
         long startTime = System.currentTimeMillis();
         String fileName = file.getOriginalFilename() != null ? file.getOriginalFilename() : "uploaded.pdf";
 
+        String documentId = sha256(file.getBytes());
+        DocumentInfo existing = documents.get(documentId);
+        if (existing != null) {
+            return new IngestResponse(documentId, fileName, 0, existing.chunkCount(),
+                    System.currentTimeMillis() - startTime,
+                    "Already indexed as " + existing.fileName() + ", nothing added");
+        }
+
         // Step 1: Extract text from PDF using Apache PDFBox
         DocumentParser pdfParser = new ApachePdfBoxDocumentParser();
         Document document;
         try (InputStream inputStream = file.getInputStream()) {
             document = pdfParser.parse(inputStream);
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException(
+                    "Could not read text from " + fileName + ". Is it a valid, non-scanned PDF?", e);
         }
         document.metadata().put("file_name", fileName);
+        document.metadata().put("document_id", documentId);
 
         String rawText = document.text();
         if (rawText == null || rawText.isBlank()) {
@@ -109,6 +125,7 @@ public class RagService {
         // Step 3: Convert chunks into vector embeddings in batches so large PDFs don't time out
         int batchSize = 25;
         int total = chunks.size();
+        boolean completed = false;
         try {
             for (int i = 0; i < total; i += batchSize) {
                 int end = Math.min(i + batchSize, total);
@@ -117,17 +134,20 @@ public class RagService {
                 List<Embedding> embeddings = embeddingModel.embedAll(batch).content();
                 embeddingStore.addAll(embeddings, batch);
             }
+            completed = true;
         } finally {
             ingestProgress = "";
+            if (!completed) {
+                // Don't leave a half-indexed document searchable
+                removeChunks(documentId);
+            }
         }
 
-        if (!indexedDocuments.contains(fileName)) {
-            indexedDocuments.add(fileName);
-        }
-        totalChunks.addAndGet(chunks.size());
+        documents.put(documentId, new DocumentInfo(documentId, fileName, chunks.size()));
 
         long durationMs = System.currentTimeMillis() - startTime;
         return new IngestResponse(
+                documentId,
                 fileName,
                 rawText.length(),
                 chunks.size(),
@@ -139,12 +159,16 @@ public class RagService {
     /**
      * Query Pipeline: Question -> Embedding -> Similarity Search -> Augmented Prompt -> LLM Answer
      */
-    public QueryResponse askQuestion(String question) {
+    public QueryResponse askQuestion(String question, ChatSelection chat, String apiKey) {
         if (question == null || question.isBlank()) {
             throw new IllegalArgumentException("Question must not be blank.");
         }
-        if (totalChunks.get() == 0) {
-            throw new IllegalStateException("No documents have been indexed yet. Please upload a PDF first.");
+        if (chat == null) {
+            throw new IllegalArgumentException("The chat provider and model must be chosen.");
+        }
+        ChatModel chatModel = chatModels.get(chat.provider(), chat.model(), apiKey);
+        if (documents.isEmpty()) {
+            throw new IllegalArgumentException("No documents have been indexed yet. Please upload a PDF first.");
         }
 
         long startTime = System.currentTimeMillis();
@@ -193,26 +217,49 @@ public class RagService {
                     Answer:
                     """.formatted(context, question);
 
-            answer = chatLanguageModel.generate(prompt);
+            answer = chatModel.chat(prompt);
         }
 
         long durationMs = System.currentTimeMillis() - startTime;
-        return new QueryResponse(question, answer, retrievedChunks, durationMs);
+        return new QueryResponse(question, answer, retrievedChunks, durationMs,
+                chat.provider(), chat.model());
     }
 
     public StatusResponse getStatus() {
+        List<DocumentInfo> indexed = documents.values().stream()
+                .sorted(Comparator.comparing(DocumentInfo::fileName))
+                .toList();
         return new StatusResponse(
-                Collections.unmodifiableList(new ArrayList<>(indexedDocuments)),
-                totalChunks.get(),
-                chatModelName,
-                embeddingModelName,
+                indexed,
+                indexed.stream().mapToInt(DocumentInfo::chunkCount).sum(),
+                EMBEDDING_MODEL_NAME,
                 ingestProgress
         );
     }
 
-    public void clearAll() {
+    /** @return false if no document has this id */
+    public synchronized boolean deleteDocument(String documentId) {
+        if (documents.remove(documentId) == null) {
+            return false;
+        }
+        removeChunks(documentId);
+        return true;
+    }
+
+    public synchronized void clearAll() {
         embeddingStore.removeAll();
-        indexedDocuments.clear();
-        totalChunks.set(0);
+        documents.clear();
+    }
+
+    private void removeChunks(String documentId) {
+        embeddingStore.removeAll(metadataKey("document_id").isEqualTo(documentId));
+    }
+
+    private static String sha256(byte[] bytes) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is not available", e);
+        }
     }
 }
