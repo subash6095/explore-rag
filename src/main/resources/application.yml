@@ -4,6 +4,13 @@ server:
 spring:
   application:
     name: rag-spring-boot
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/rag}
+    username: ${DB_USER:rag}
+    password: ${DB_PASSWORD:rag}
+  sql:
+    init:
+      mode: always
   servlet:
     multipart:
       max-file-size: 25MB

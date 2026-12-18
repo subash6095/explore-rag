@@ -1,11 +1,20 @@
 package com.portfolio.rag;
 
 import com.portfolio.rag.dto.RagDtos.ChatSelection;
+import com.portfolio.rag.service.AnswerGenerator;
+import com.portfolio.rag.service.DocumentIngestionService;
+import com.portfolio.rag.service.DocumentRegistry;
 import com.portfolio.rag.service.RagService;
+import com.portfolio.rag.service.RetrievalService;
+import dev.langchain4j.data.document.parser.apache.pdfbox.ApachePdfBoxDocumentParser;
+import dev.langchain4j.data.document.splitter.DocumentSplitters;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.store.embedding.inmemory.InMemoryEmbeddingStore;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
+import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
 import org.springframework.mock.web.MockMultipartFile;
 
 import java.io.IOException;
@@ -22,8 +31,21 @@ class RagServiceTest {
     private final InMemoryEmbeddingStore<TextSegment> store = new InMemoryEmbeddingStore<>();
 
     private RagService service(EmbeddingModel embeddingModel) {
-        return new RagService(embeddingModel, FakeModels.fakeRegistry(), store,
-                1000, 100, 3, 0.5);
+        return service(embeddingModel, 1000, 100, 3, 0.5);
+    }
+
+    private RagService service(EmbeddingModel embeddingModel,
+                               int segmentSize, int overlap, int maxResults, double minScore) {
+        DocumentRegistry registry = new DocumentRegistry(new JdbcTemplate(
+                new EmbeddedDatabaseBuilder().generateUniqueName(true)
+                        .setType(EmbeddedDatabaseType.H2).addScript("schema.sql").build()));
+        DocumentIngestionService ingestion = new DocumentIngestionService(
+                new ApachePdfBoxDocumentParser(),
+                DocumentSplitters.recursive(segmentSize, overlap),
+                embeddingModel, store, registry, 25);
+        RetrievalService retrieval = new RetrievalService(embeddingModel, store, maxResults, minScore);
+        return new RagService(ingestion, retrieval, new AnswerGenerator(), registry,
+                FakeModels.fakeRegistry());
     }
 
     private static MockMultipartFile pdf(String name, String text) throws IOException {
@@ -85,8 +107,7 @@ class RagServiceTest {
             }
         };
         // Tiny chunks force more than one batch of 25
-        RagService service = new RagService(failingOnSecondBatch, FakeModels.fakeRegistry(), store,
-                10, 0, 3, 0.0);
+        RagService service = service(failingOnSecondBatch, 10, 0, 3, 0.0);
 
         assertThrows(RuntimeException.class,
                 () -> service.ingestPdf(pdf("big.pdf", "word ".repeat(100))));

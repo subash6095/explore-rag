@@ -27,7 +27,7 @@ A **Retrieval-Augmented Generation (RAG)** application built with **Java 21**, *
 ### How Each Step Works
 1. **PDF Extraction (`ApachePdfBoxDocumentParser`):** Extracts raw text from uploaded PDFs and attaches filename metadata.
 2. **Chunking (`DocumentSplitters.recursive`):** Splits text into 1000-character segments with a 100-character overlap so context isn't lost across chunk boundaries.
-3. **Embeddings (`AllMiniLmL6V2EmbeddingModel`):** Converts each chunk into a dense vector in-process (ONNX, no server) and stores it in `InMemoryEmbeddingStore`.
+3. **Embeddings (`AllMiniLmL6V2EmbeddingModel`):** Converts each chunk into a dense vector in-process (ONNX, no server) and stores it in PostgreSQL via `PgVectorEmbeddingStore` (start the database with `docker compose up -d`).
 4. **Retrieval (`EmbeddingSearchRequest`):** Converts the user's question into an embedding and retrieves the top 3 most similar chunks above the minimum similarity threshold.
 5. **Generation (`ChatModel` from the provider registry):** Injects the retrieved chunks into a grounded prompt and sends it to the chat model you picked (Ollama or Claude) to generate an answer strictly from the document context.
 
