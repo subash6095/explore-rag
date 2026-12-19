@@ -7,7 +7,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.4.1</version>
+        <version>3.5.16</version>
         <relativePath/>
     </parent>
 
@@ -19,7 +19,9 @@
 
     <properties>
         <java.version>21</java.version>
-        <langchain4j.version>0.36.2</langchain4j.version>
+        <langchain4j.version>1.25.0</langchain4j.version>
+        <!-- The document parser modules are still published as beta -->
+        <langchain4j.beta.version>1.25.0-beta35</langchain4j.beta.version>
     </properties>
 
     <dependencies>
@@ -29,31 +31,99 @@
             <artifactId>spring-boot-starter-web</artifactId>
         </dependency>
 
-        <!-- LangChain4j Core -->
+        <!-- Swagger UI + OpenAPI docs (/swagger-ui.html, /v3/api-docs) -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+            <version>2.8.13</version>
+        </dependency>
+
+        <!-- LangChain4j Core
+             WHY: the RAG building blocks, so we don't hand-roll them. Provides:
+               - Document / DocumentSplitters (chunking PDF text into overlapping segments)
+               - TextSegment, Embedding, EmbeddingStore (vector storage + similarity search interface)
+               - ChatModel and EmbeddingModel interfaces: one provider-neutral API, so RagService
+                 doesn't care whether answers come from Ollama or Claude.
+             Used in: RagService, RagConfig, ChatModelProvider/Registry. -->
         <dependency>
             <groupId>dev.langchain4j</groupId>
             <artifactId>langchain4j</artifactId>
             <version>${langchain4j.version}</version>
         </dependency>
 
-        <!-- LangChain4j Ollama Integration (Local Chat + Local Embeddings) -->
+        <!-- LangChain4j Ollama Integration (local chat models)
+             WHY: lets the app talk to models served by a local Ollama server (free, private,
+             works offline, no API key). Supplies OllamaChatModel, which OllamaProvider wraps as a
+             langchain4j ChatModel and which also lists the models installed locally. -->
         <dependency>
             <groupId>dev.langchain4j</groupId>
             <artifactId>langchain4j-ollama</artifactId>
             <version>${langchain4j.version}</version>
         </dependency>
 
-        <!-- PDF Text Extraction (Apache PDFBox) -->
+        <!-- Anthropic (Claude) chat provider
+             WHY: optional hosted alternative to Ollama for higher-quality answers. Supplies
+             AnthropicChatModel, used by AnthropicProvider. The user's key arrives per request in the
+             X-Provider-Api-Key header and is never stored. Because both providers implement the same
+             ChatModel interface, switching model in the UI needs no change to the RAG logic. -->
+        <dependency>
+            <groupId>dev.langchain4j</groupId>
+            <artifactId>langchain4j-anthropic</artifactId>
+            <version>${langchain4j.version}</version>
+        </dependency>
+
+        <!-- In-process ONNX embedding model (all-MiniLM-L6-v2), no server needed
+             WHY: embeddings turn chunks and questions into vectors so we can find the most similar
+             chunks. This artifact bundles the model weights and runs it inside the JVM, so there is
+             no embedding API, no cost, and no extra service to run. Used by RagConfig, and RagService
+             for both ingest (embed chunks) and query (embed the question). The same model must be used
+             for both, or similarity scores are meaningless. -->
+        <dependency>
+            <groupId>dev.langchain4j</groupId>
+            <artifactId>langchain4j-embeddings-all-minilm-l6-v2</artifactId>
+            <version>${langchain4j.beta.version}</version>
+        </dependency>
+
+        <!-- pgvector (PostgreSQL) vector store
+             WHY: persistent embedding storage and similarity search in Postgres. Supplies
+             PgVectorEmbeddingStore, built in RagConfig. Vectors survive restarts. -->
+        <dependency>
+            <groupId>dev.langchain4j</groupId>
+            <artifactId>langchain4j-pgvector</artifactId>
+            <version>${langchain4j.beta.version}</version>
+        </dependency>
+
+        <!-- JDBC + Postgres driver: DataSource for the vector store and the document registry table -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-jdbc</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
+        <!-- PDF Text Extraction (Apache PDFBox)
+             WHY: turns an uploaded PDF into plain text before chunking. Supplies
+             ApachePdfBoxDocumentParser, used in RagService.ingestPdf. -->
         <dependency>
             <groupId>dev.langchain4j</groupId>
             <artifactId>langchain4j-document-parser-apache-pdfbox</artifactId>
-            <version>${langchain4j.version}</version>
+            <version>${langchain4j.beta.version}</version>
         </dependency>
 
         <!-- Spring Boot Test -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- Tests run without Postgres: H2 backs the document registry, a fake store replaces pgvector -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>
@@ -66,4 +136,70 @@
             </plugin>
         </plugins>
     </build>
+    <profiles>
+        <!-- Builds the React UI (frontend/) and serves it from the jar.
+             Runs from the prepare-package phase, so package and verify include it; test does not.
+             Fast backend-only build: ./mvnw verify -DskipUi  (or ./mvnw test) -->
+        <profile>
+            <id>ui</id>
+            <activation>
+                <property><name>!skipUi</name></property>
+            </activation>
+            <build>
+                <plugins>
+                <plugin>
+                    <groupId>com.github.eirslett</groupId>
+                    <artifactId>frontend-maven-plugin</artifactId>
+                    <version>2.0.2</version>
+                    <configuration>
+                        <workingDirectory>frontend</workingDirectory>
+                        <nodeVersion>v24.15.0</nodeVersion>
+                        <npmVersion>11.9.0</npmVersion>
+                    </configuration>
+                    <executions>
+                        <execution>
+                            <id>install-node-and-npm</id>
+                            <goals><goal>install-node-and-npm</goal></goals>
+                            <phase>prepare-package</phase>
+                        </execution>
+                        <execution>
+                            <id>npm-ci</id>
+                            <goals><goal>npm</goal></goals>
+                            <phase>prepare-package</phase>
+                            <configuration><arguments>ci</arguments></configuration>
+                        </execution>
+                        <execution>
+                            <id>npm-test</id>
+                            <goals><goal>npm</goal></goals>
+                            <phase>prepare-package</phase>
+                            <configuration><arguments>test</arguments></configuration>
+                        </execution>
+                        <execution>
+                            <id>npm-build</id>
+                            <goals><goal>npm</goal></goals>
+                            <phase>prepare-package</phase>
+                            <configuration><arguments>run build</arguments></configuration>
+                        </execution>
+                    </executions>
+                </plugin>
+                <plugin>
+                    <artifactId>maven-resources-plugin</artifactId>
+                    <executions>
+                        <execution>
+                            <id>copy-ui</id>
+                            <phase>prepare-package</phase>
+                            <goals><goal>copy-resources</goal></goals>
+                            <configuration>
+                                <outputDirectory>${project.build.outputDirectory}/static</outputDirectory>
+                                <resources>
+                                    <resource><directory>frontend/dist</directory></resource>
+                                </resources>
+                            </configuration>
+                        </execution>
+                    </executions>
+                </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

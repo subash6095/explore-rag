@@ -4,16 +4,24 @@ server:
 spring:
   application:
     name: rag-spring-boot
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/rag}
+    username: ${DB_USER:rag}
+    password: ${DB_PASSWORD:rag}
+  sql:
+    init:
+      mode: always
   servlet:
     multipart:
       max-file-size: 25MB
       max-request-size: 25MB
 
 rag:
+  anthropic:
+    base-url: https://api.anthropic.com/v1
+    max-tokens: 2048
   ollama:
     base-url: http://localhost:11434
-    chat-model: llama3.2
-    embedding-model: nomic-embed-text
     temperature: 0.2
   chunking:
     max-segment-size: 1000
