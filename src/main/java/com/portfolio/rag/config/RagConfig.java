@@ -17,6 +17,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 
 import javax.sql.DataSource;
+import java.util.List;
 
 /**
  * Configures the core RAG components:
@@ -48,6 +49,7 @@ public class RagConfig {
                 .indexListSize(1)
                 .metadataStorageConfig(DefaultMetadataStorageConfig.builder()
                         .storageMode(MetadataStorageMode.COMBINED_JSONB)
+                        .columnDefinitions(List.of("metadata JSONB NULL"))
                         .build())
                 .build();
     }

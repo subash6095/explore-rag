@@ -10,5 +10,29 @@ services:
       - "5432:5432"
     volumes:
       - rag-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rag -d rag"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build: .
+    container_name: rag-app
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # Inside the compose network the DB host is the service name, not localhost.
+      DB_URL: jdbc:postgresql://postgres:5432/rag
+      DB_USER: rag
+      DB_PASSWORD: rag
+      # Ollama runs on the Windows host, outside the container network.
+      RAG_OLLAMA_BASE_URL: http://host.docker.internal:11434
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "8080:8080"
+
 volumes:
   rag-pgdata:
