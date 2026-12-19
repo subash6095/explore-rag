@@ -209,6 +209,14 @@ UI tests run with `npm test` inside `frontend/`.
 
 ---
 
+## Privacy
+
+- Uploaded text is stored **unencrypted** in your PostgreSQL database and shown in full in the "Retrieved chunks" panel.
+- With the **Claude** provider, the retrieved chunks and your question are sent to Anthropic. With **Ollama**, nothing leaves your machine.
+- Don't index documents with personal data (medical, financial, IDs) if you plan to share screenshots or demos. Use sample PDFs, and clear them with the Documents page or `DELETE /api/rag/clear`.
+
+---
+
 ## Limitations
 
 - **PDF only**, up to 25 MB per file.

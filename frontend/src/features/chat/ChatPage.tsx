@@ -3,6 +3,7 @@ import { ProgressBar } from 'primereact/progressbar'
 import { Tag } from 'primereact/tag'
 import { ErrorMessage } from '../../components/ErrorMessage'
 import { PageHeader } from '../../components/PageHeader'
+import { useElapsedSeconds } from '../../hooks/useElapsedSeconds'
 import { useStatus } from '../../hooks/useStatus'
 import { useModelSettings } from '../models/ModelSettingsContext'
 import { AnswerPanel } from './components/AnswerPanel'
@@ -14,6 +15,7 @@ export default function ChatPage() {
   const { selection } = useModelSettings()
   const { status } = useStatus()
   const { asking, error, result, ask } = useAsk(selection)
+  const elapsed = useElapsedSeconds(asking)
 
   const hasModel = selection !== null
   const hasDocuments = (status?.indexedDocuments.length ?? 0) > 0
@@ -39,7 +41,10 @@ export default function ChatPage() {
         <div role="status" aria-live="polite" className="mt-3">
           {asking && (
             <>
-              <p className="text-muted">Searching documents and generating an answer...</p>
+              <p className="text-muted">
+                Searching documents and generating an answer... {elapsed}s
+                {elapsed >= 15 && ' (local models can take a minute, please wait)'}
+              </p>
               <ProgressBar mode="indeterminate" style={{ height: '6px' }} />
             </>
           )}
